@@ -3,7 +3,7 @@ import { isLocalDev, isMock, trimSecrets, type Env } from './env';
 import { CALENDAR_UNTIL, EVENTS, sourcesFor, upcoming } from './lib/calendar';
 import { isBirthday, nextBirthday, parseBirthday } from './lib/cumple';
 import { claudeApi, claudeMock, iaModel } from './lib/claude';
-import { ApiError, errorBody, errorResponse, escapeHtml, htmlPage, json } from './lib/http';
+import { ApiError, errorBody, errorResponse, escapeHtml, htmlPage, json, jsonText } from './lib/http';
 import { NYSE_CALENDAR_UNTIL, usMarketOpen } from './lib/market-hours';
 import { isoDate } from './lib/num';
 import { signPayload } from './lib/signed';
@@ -31,6 +31,7 @@ import {
   mockThermometer,
   mockPriceSource,
   mockPolymarket,
+  mockPracticaView,
   mockQuotes,
   mockSearch,
   mockSmv,
@@ -39,6 +40,7 @@ import {
   mockUsa,
 } from './mock';
 import { cot } from './services/cot';
+import { deleteConfig, practicaView, refreshPractica, saveConfig, validateConfig } from './services/practica';
 import { crypto } from './services/crypto';
 import { finnhubFirst, lookedUp, lookup, lookupStatus, searchQuery, suggest, twelveSource } from './services/lookup';
 import { refreshSmv, smvView } from './services/smv';
@@ -155,8 +157,13 @@ export default {
     };
     ctx.waitUntil(
       Promise.allSettled([
-        refreshEod(deps).then((r) => {
+        refreshEod(deps).then(async (r) => {
           if (Object.keys(r.errors).length) console.warn('Lista diaria:', JSON.stringify(r.errors));
+          // La práctica simulada gasta del mismo cupo por minuto: trae sus cierres solo en las pasadas en que la lista
+          // diaria no pidió nada.
+          if (r.refreshed.length || Object.keys(r.errors).length) return;
+          const p = await refreshPractica(deps);
+          if (Object.keys(p.errors).length) console.warn('Práctica simulada:', JSON.stringify(p.errors));
         }),
         // Hechos de importancia de la SMV: cada 3 horas (la API tarda; el panel solo lee lo guardado).
         refreshSmv(deps),
@@ -172,7 +179,7 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 /** Precios de Twelve Data: su licencia gratis no permite mostrar los de la clave de Rueda a otras personas. */
-const OWNER_ONLY = new Set(['/api/watchlist', '/api/eod', '/api/quotes', '/api/history', '/api/intraday', '/api/compare', '/api/portfolio', '/api/portfolio/xray', '/api/news/symbol', '/api/company', '/api/company/factors', '/api/thermometer', '/api/lookup']);
+const OWNER_ONLY = new Set(['/api/watchlist', '/api/eod', '/api/quotes', '/api/history', '/api/intraday', '/api/compare', '/api/portfolio', '/api/portfolio/xray', '/api/practica', '/api/practica/traer', '/api/news/symbol', '/api/company', '/api/company/factors', '/api/thermometer', '/api/lookup']);
 /**
  * Lo que un amigo sí ve con su propia clave de Twelve Data (la de la liga): su lista, sus precios, sus gráficos,
  * comparar, el termómetro y los titulares por acción. Lo atiende el Durable Object del juego, con su caché aparte.
@@ -234,6 +241,10 @@ async function route(req: Request, env: Env, url: URL, role: Role, email: string
 
       case '/api/watchlist':
         return json({ symbols: await getWatchlist(env.CACHE), max: MAX_SYMBOLS });
+
+      // Práctica simulada: la cartera de base y las velas del universo de las reglas; las cuentas las hace el panel.
+      case '/api/practica':
+        return jsonText(mock ? await mockPracticaView(env.CACHE, now) : await practicaView(env.CACHE, now));
 
       // Lista diaria: cierres guardados (no gasta créditos; los renueva la tarea programada).
       case '/api/eod':
@@ -455,6 +466,17 @@ async function route(req: Request, env: Env, url: URL, role: Role, email: string
     if (req.method === 'POST') await addTrade(deps, src, await req.json().catch(() => null), list);
     else await deleteTrade(deps, url.searchParams.get('id') ?? '');
     return json(await valuePortfolio(await readTrades(env.CACHE), src));
+  }
+
+  // Práctica simulada: guardar la cartera de base (POST), dejar de practicar (DELETE) o traer ya los cierres que
+  // falten (POST /api/practica/traer: una pasada, como la de la tarea programada). Responde lo mismo que el GET.
+  if ((p === '/api/practica' && (req.method === 'POST' || req.method === 'DELETE')) || (p === '/api/practica/traer' && req.method === 'POST')) {
+    sameOrigin(req, url);
+    if (p === '/api/practica/traer') {
+      if (!mock) await refreshPractica(deps);
+    } else if (req.method === 'POST') await saveConfig(env.CACHE, validateConfig(await req.json().catch(() => null), now));
+    else await deleteConfig(env.CACHE);
+    return jsonText(mock ? await mockPracticaView(env.CACHE, now) : await practicaView(env.CACHE, now));
   }
 
   // Pronósticos: guardar uno (POST) o el nombre para el ranking (PUT /api/forecasts/name). Responde todo actualizado.

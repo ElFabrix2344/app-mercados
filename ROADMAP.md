@@ -501,6 +501,32 @@ Eligió empezar por la fase 1 y apartar el juego. Las cuatro fases:
 - Las que presentan 20-F en NIIF (BVN, Credicorp, IFS) siguen anuales, y la SEC todavía no suma sus informes de 2025.
 - El conector de Claude todavía no trae los trimestres, la calidad ni los reportes.
 
+## 8l. Práctica simulada — 29 de noviembre
+
+El usuario quiso empezar a especular con su cuenta de Hapi, que es pequeña, para «generar ingresos y aprender». Antes de usar dinero se probaron dos métodos clásicos con sus reglas (1 % de riesgo por operación, tope mensual de 6 %, operaciones de días a semanas, el dinero libre en su cartera) y las comisiones de Hapi, de 2019 a noviembre de 2026, sobre 15 ETF y las 30 mayores del S&P 500 de 2019:
+
+| | En qué se convierten US$ 100 | Por año |
+|---|---|---|
+| Dejar todo en VTI | US$ 321 | +15.9 % |
+| Tendencia (máximo de 20 días / mínimo de 10) | US$ 264 | +13.1 % |
+| Caídas (RSI de 2 días bajo 10) | US$ 131 | +3.5 % |
+
+Ninguno le ganó a no tocar nada, y en «Caídas» las comisiones sumaron 82 % del capital inicial en 969 operaciones: con una cuenta pequeña, el cargo fijo por orden pesa mucho. Eligió practicar en simulado y que quedara estandarizado dentro de Rueda.
+
+- [x] **Dos cuentas de papel con regla fija** («Tendencia» y «Caídas»), contra dejar la cartera quieta, en la hoja «Cartera» (solo el dueño). Marcador, posiciones, lo que la regla hará en la próxima apertura y los últimos movimientos, siempre con el mismo formato.
+- [x] **Cierres automáticos:** la tarea programada los trae después del cierre de Nueva York (unos 50 créditos al día).
+- [x] Mismo resultado que la implementación de referencia en Python (prueba con velas inventadas).
+
+**Falta de tu lado, después de publicar:** escribir tu cartera de base en «Cartera» → «Práctica simulada» (símbolo y cantidad por línea, con VTI). La primera vez tarda en traer los cierres: unos 15 minutos con esa hoja abierta, o un par de horas sola.
+
+**Sin probar con datos reales:** en local corre con datos de prueba. Falta ver en producción que Twelve Data responda bien los ~50 símbolos (BRK.B sobre todo) y cuánto pesa en los créditos del día.
+
+**Para después:**
+- Llenar la cartera de base desde la cuenta Hapi abierta en ese equipo, en vez de escribirla.
+- Un gráfico con las tres curvas.
+- Un aviso (push) cuando una cuenta compra o vende.
+- El marcador de la cuenta real (fase 3 de 8i), para comparar lo simulado con lo que de verdad haga.
+
 ## 8k. Rangos dentro del día — 19 de noviembre
 
 El usuario preguntó si la ficha podía mostrar rangos de menos de un mes. Entre repetir los cierres diarios de una semana (gratis, 5 puntos) y pedir velas dentro del día (1 crédito por pedido), eligió lo segundo.

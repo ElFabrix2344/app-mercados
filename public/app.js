@@ -27,6 +27,7 @@
     peruMarkets: null, // materias primas, BVL, reservas, bonos y riesgo país del BCRP (también van en la cinta)
     crypto: null, // respuesta de /api/crypto (CoinGecko): bitcoin también va en la cinta
     portfolio: null, // respuesta de /api/portfolio (cartera simulada, solo el dueño)
+    practica: null, // práctica simulada (solo el dueño): cartera de base, velas por símbolo y el marcador ya calculado
     news: null, // respuesta de /api/news (titulares generales)
     summary: null, // respuesta de /api/resumen (resumen del día, lo ven todos)
     newsGroup: 'todas',
@@ -65,6 +66,8 @@
   let V = null;
   // Las del banco de pruebas (public/bench-core.js, con pruebas): reglas de compra y venta y el estudio de resultados.
   let B = null;
+  /** Las cuentas de la práctica simulada (public/practica-core.js): llegan un instante después de cargar la página. */
+  let P = null;
 
   /**
    * Los pedidos que terminan en la SEC (resultados, fundamentales, calidad y reportes) van de a uno: cada uno son
@@ -5544,6 +5547,271 @@
     loadHapi();
   }
 
+  // ---------- práctica simulada ----------
+  // Dos cuentas de papel con regla fija (public/practica-core.js), contra dejar la cartera quieta. Solo el dueño: los
+  // cierres son de Twelve Data. El servidor entrega la cartera de base y las velas; las cuentas se hacen aquí.
+  const PR_NAMES = { tendencia: 'Tendencia', caidas: 'Caídas' };
+  const PR_REASONS = {
+    stop: 'cerró bajo la salida de pérdida',
+    canal: 'perdió el mínimo de 10 días',
+    rebote: 'rebotó sobre su media de 5 días',
+    tiempo: 'pasaron 10 días sin rebote',
+  };
+  const PR_POST = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+  let practicaTimer = null;
+
+  /** Los registros del servidor (`{rows: {símbolo: [[fecha, apertura, máximo, mínimo, cierre]]}}`) como velas por símbolo. */
+  function practicaData(groups) {
+    const data = {};
+    for (const g of groups || []) {
+      for (const [sym, rows] of Object.entries(g?.rows || {})) data[sym] = rows.map(([date, open, high, low, close]) => ({ date, open, high, low, close }));
+    }
+    return data;
+  }
+
+  /** Con `init` (guardar, borrar o traer cierres) el error se lanza, para mostrarlo donde se pidió. */
+  async function loadPractica(init, path = '/api/practica') {
+    try {
+      const { groups, ...rest } = await api(path, init);
+      state.practica = { ...rest, data: practicaData(groups), board: null, editing: false };
+      renderPractica();
+    } catch (e) {
+      if (init) throw e;
+      $('pr-body').replaceChildren(h('p', { class: 'err' }, e.message));
+    }
+  }
+
+  /**
+   * Mientras falten cierres, pide una pasada por minuto (como la tarea programada, pero sin esperar sus 10 minutos):
+   * solo con la hoja «Cartera» a la vista, porque gasta del mismo cupo de 8 créditos por minuto que los precios.
+   */
+  function practicaTick() {
+    clearTimeout(practicaTimer);
+    practicaTimer = null;
+    const pr = state.practica;
+    if (!pr?.cfg || !pr.pending || pr.demo) return;
+    practicaTimer = setTimeout(() => {
+      practicaTimer = null;
+      if (document.hidden || currentSheet() !== 'cartera') {
+        practicaTick();
+        return;
+      }
+      loadPractica({ ...PR_POST, body: '{}' }, '/api/practica/traer').catch(practicaTick);
+    }, 65_000);
+  }
+
+  /** Lo que la regla hará en la próxima apertura: es lo que hace la simulación, no una recomendación. */
+  function practicaNext(n) {
+    if (n.type === 'sell') return `vender ${n.symbol} porque ${PR_REASONS[n.reason]}`;
+    if (n.type === 'buy') return `comprar ${n.symbol} (el VTI para pagarla ya se vendió)`;
+    return `vender ${usd(n.amount)} de VTI para comprar ${n.symbol} un día después (salida de pérdida cerca de ${fmtPrice(n.stop)})`;
+  }
+
+  function practicaMove(e) {
+    switch (e.type) {
+      case 'buy':
+        return `compró ${e.symbol} a ${fmtPrice(e.price)} por ${usd(e.amount)}; salida de pérdida en ${fmtPrice(e.stop)}`;
+      case 'sell':
+        return `vendió ${e.symbol} a ${fmtPrice(e.price)} porque ${PR_REASONS[e.reason]}; resultado ${signedUsd(e.pnl)}`;
+      case 'fund':
+        return `vendió ${usd(e.amount)} de VTI para pagar ${e.symbol}`;
+      case 'return':
+        return `devolvió ${usd(e.amount)} a VTI`;
+      case 'cap':
+        return 'tope del mes alcanzado: sin compras nuevas hasta el mes siguiente';
+      default:
+        return `no alcanzó el dinero para comprar ${e.symbol}`;
+    }
+  }
+
+  function practicaActions() {
+    const edit = h('button', { type: 'button' }, 'Cambiar la cartera de base');
+    edit.addEventListener('click', () => {
+      state.practica.editing = true;
+      renderPractica();
+    });
+    const stop = h('button', { type: 'button' }, 'Dejar de practicar');
+    stop.addEventListener('click', () => {
+      if (!window.confirm('¿Dejar de practicar? Se borra tu cartera de base de Rueda y las dos cuentas dejan de calcularse.')) return;
+      loadPractica({ method: 'DELETE', headers: PR_POST.headers }).catch((e) => window.alert(e.message));
+    });
+    return h('div', { class: 'pr-actions' }, edit, stop);
+  }
+
+  function renderPracticaForm(host, pr) {
+    const cfg = pr.cfg;
+    const base = h('textarea', { rows: 7, required: true, spellcheck: 'false', autocapitalize: 'characters', placeholder: 'VTI 1.2\nBND 0.5\nAAPL 0.05' });
+    base.value = cfg ? Object.entries(cfg.base).map(([sym, n]) => `${sym} ${n}`).join('\n') : '';
+    const cash = h('input', { type: 'number', min: 0, step: 'any', inputmode: 'decimal', placeholder: '0', value: cfg?.cash || null });
+    const start = h('input', { type: 'date', value: cfg?.start ?? null });
+    const err = h('p', { class: 'err', hidden: true });
+    const cancel = cfg ? h('button', { type: 'button' }, 'Cancelar') : null;
+    cancel?.addEventListener('click', () => {
+      pr.editing = false;
+      renderPractica();
+    });
+    const form = h(
+      'form',
+      { class: 'pf-form pr-form' },
+      h('label', { class: 'pr-wide' }, 'Tu cartera de base: un símbolo y su cantidad por línea', base),
+      h('label', {}, 'Efectivo en US$', cash),
+      h('label', {}, 'Inicio (vacío: el último cierre)', start),
+      h('button', { type: 'submit', class: 'cta' }, cfg ? 'Guardar' : 'Empezar la práctica'),
+      cancel,
+    );
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const out = {};
+      for (const line of base.value.split('\n').map((x) => x.trim()).filter(Boolean)) {
+        const m = /^([A-Za-z0-9.-]+)[\s,;:=]+(\d*[.,]?\d+)$/.exec(line);
+        if (!m) {
+          err.textContent = `No entendí la línea «${line.slice(0, 30)}». Escribe el símbolo y la cantidad, por ejemplo: VTI 1.2`;
+          err.hidden = false;
+          return;
+        }
+        const sym = m[1].toUpperCase();
+        out[sym] = (out[sym] ?? 0) + Number(m[2].replace(',', '.'));
+      }
+      try {
+        await loadPractica({ ...PR_POST, body: JSON.stringify({ base: out, cash: cash.value || 0, start: start.value || undefined }) });
+      } catch (e) {
+        err.textContent = e.message;
+        err.hidden = false;
+      }
+    });
+    host.replaceChildren(
+      h(
+        'p',
+        { class: 'muted' },
+        cfg
+          ? 'Cambiar la cartera de base o el inicio rehace las dos cuentas desde ese día.'
+          : 'Dos cuentas de papel siguen cada una su regla desde tu cartera de hoy, y se comparan con no tocarla. Sin dinero real.',
+      ),
+      form,
+      err,
+      h('p', { class: 'hint' }, 'Tiene que incluir VTI: de ahí sale el dinero de cada compra simulada. Se guarda en Rueda y solo la ves tú. Traer los cierres gasta unos 50 créditos de Twelve Data al día.'),
+    );
+  }
+
+  function renderPractica() {
+    const host = $('pr-body');
+    const pr = state.practica;
+    if (!host || !P || !pr) return;
+    $('pr-when').textContent = '';
+    if (!pr.cfg || pr.editing) {
+      renderPracticaForm(host, pr);
+      return;
+    }
+    if (!pr.board) pr.board = P.scoreboard(pr.data, pr.cfg);
+    const sb = pr.board;
+    const out = [];
+    if (pr.demo) out.push(h('p', { class: 'hint' }, 'Datos de prueba, con una cartera de ejemplo.'));
+    if (!sb.ok) {
+      const why = pr.pending
+        ? `Trayendo los cierres de ${pr.symbols} símbolos: van ${pr.total - pr.pending} de ${pr.total} grupos. Con esta hoja abierta tarda unos ${pr.pending} minutos; si no, llegan solos en un par de horas.`
+        : sb.missing?.length
+          ? `No hay datos de ${listJoin(sb.missing)}. Revisa que estén bien escritos en tu cartera de base.`
+          : `No hay datos del ${fDayYear.format(day(pr.cfg.start))}, el día de inicio.`;
+      host.replaceChildren(...out, h('p', { class: 'muted' }, why), practicaActions());
+      practicaTick();
+      return;
+    }
+    $('pr-when').textContent = `Cierre del ${fDay.format(day(sb.through))} · día ${sb.days} · sin dinero real`;
+    if (pr.target && sb.through < pr.target) {
+      out.push(h('p', { class: 'hint' }, `Faltan los cierres del ${fDay.format(day(pr.target))}: llegan de a pocos después del cierre de Nueva York.`));
+    }
+
+    const head = (...cols) => h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', { scope: 'col' }, c))));
+    const cell = (text, v) => h('td', v == null ? {} : { class: trend(v) }, text);
+    const line = (name, r, a) =>
+      h(
+        'tr',
+        {},
+        h('th', { scope: 'row' }, name),
+        h('td', {}, usd(r.value)),
+        cell(pctFrac(r.total, 2), r.total),
+        cell(pctFrac(r.week, 2), r.week),
+        a ? cell(signedUsd(a.vsQuiet), a.vsQuiet) : h('td', {}, '—'),
+        h('td', {}, a ? `${a.closed} (${signedUsd(a.closedPnl)})` : '—'),
+        h('td', {}, a?.closed ? `${a.wins} de ${a.closed}` : '—'),
+        h('td', {}, a ? usd(a.fees) : '—'),
+      );
+    out.push(
+      h(
+        'div',
+        { class: 'pr-wrap' },
+        h(
+          'table',
+          { class: 'cmp-stats pr-score' },
+          head('Cuenta', 'Valor', 'Desde el inicio', 'Esta semana', 'Contra la quieta', 'Cerradas', 'Aciertos', 'Comisiones'),
+          h('tbody', {}, line('Cartera quieta', sb.quiet), ...sb.accounts.map((a) => line(PR_NAMES[a.method], a, a))),
+        ),
+      ),
+    );
+
+    for (const a of sb.accounts) {
+      const box = h('div', { class: 'pr-account' }, h('h3', {}, PR_NAMES[a.method]));
+      if (a.positions.length) {
+        box.append(
+          h(
+            'div',
+            { class: 'pr-wrap' },
+            h(
+              'table',
+              { class: 'cmp-stats' },
+              head('Posición', 'Entró', 'Entrada', 'Cierre', 'Resultado', 'Salida de pérdida', 'Días', 'La regla dice'),
+              h(
+                'tbody',
+                {},
+                ...a.positions.map((x) =>
+                  h(
+                    'tr',
+                    {},
+                    h('th', { scope: 'row' }, x.symbol),
+                    h('td', {}, fDay.format(day(x.since))),
+                    h('td', {}, fmtPrice(x.entry)),
+                    h('td', {}, fmtPrice(x.close)),
+                    cell(`${pctFrac(x.pct, 2)} (${signedUsd(x.pnl)})`, x.pnl),
+                    h('td', {}, fmtPrice(x.stop)),
+                    h('td', {}, String(x.days)),
+                    h('td', { class: 'pr-says' }, x.reason ? `vender: ${PR_REASONS[x.reason]}` : 'mantener'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      } else box.append(h('p', { class: 'muted' }, 'Sin posiciones abiertas.'));
+      box.append(
+        h('p', { class: 'pr-next' }, h('span', { class: 'muted' }, 'Próxima apertura: '), a.next.length ? `${a.next.map(practicaNext).join('; ')}.` : 'nada que hacer.'),
+        h(
+          'p',
+          { class: 'hint' },
+          `Mes: ${signedUsd(a.monthPnl)} en operaciones cerradas; el tope es perder ${usd(P.RULES.monthCap * a.monthStart)}${a.blocked ? ' y ya se alcanzó: sin compras nuevas este mes' : ''}.`,
+        ),
+      );
+      out.push(box);
+    }
+
+    const moves = sb.accounts
+      .flatMap((a) => a.events.map((e, i) => ({ e, i, name: PR_NAMES[a.method] })))
+      .sort((x, y) => (x.e.date < y.e.date ? 1 : x.e.date > y.e.date ? -1 : y.i - x.i))
+      .slice(0, 12);
+    out.push(
+      h(
+        'div',
+        { class: 'pr-account' },
+        h('h3', {}, 'Movimientos recientes'),
+        moves.length
+          ? h('ul', { class: 'pr-moves' }, ...moves.map((m) => h('li', {}, h('time', { datetime: m.e.date }, fDay.format(day(m.e.date))), ` · ${m.name}: ${practicaMove(m.e)}.`)))
+          : h('p', { class: 'muted' }, 'Ninguno todavía.'),
+      ),
+      practicaActions(),
+    );
+    host.replaceChildren(...out);
+    practicaTick();
+  }
+
   // ---------- Perú / EE. UU. ----------
   function metric(label, value, sub) {
     return h('div', { class: 'metric' }, h('span', { class: 'label' }, label), h('span', { class: 'value' }, value), sub ? h('span', { class: 'sub' }, sub) : null);
@@ -8132,6 +8400,12 @@
         if (state.selected) renderBench();
       })
       .catch(() => {});
+    import('/practica-core.js')
+      .then((m) => {
+        P = m;
+        renderPractica();
+      })
+      .catch(() => {});
     renderClock();
     setupFolds();
     setupSheets();
@@ -8284,7 +8558,10 @@
     loadThermometer();
     renderCompare();
     await loadQuotes(false);
-    if (state.role === 'owner') loadPortfolio();
+    if (state.role === 'owner') {
+      loadPortfolio();
+      loadPractica();
+    }
     // La comparación espera a los historiales de las filas: así sale de la caché y no choca con el límite por minuto.
     loadHistories().then(loadCompare);
     if (pricesTimers) return;

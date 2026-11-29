@@ -807,6 +807,26 @@
             </details>
           </div>
         </section>
+
+        <!-- Práctica simulada (29 nov): dos cuentas de papel con regla fija, contra dejar la cartera quieta. Solo el
+             dueño (cierres de Twelve Data). Las cuentas las hace public/practica-core.js en el navegador. -->
+        <section class="screen owner-only" id="practica" aria-labelledby="pr-h">
+          <div class="screen-head">
+            <h2 id="pr-h">Práctica simulada</h2>
+            <span class="src" id="pr-when"></span>
+            <details class="help">
+              <summary aria-label="Cómo funciona la práctica simulada">?</summary>
+              <div class="help-body">
+                <p>Dos cuentas de papel, sin dinero real. Cada una parte de tu cartera de base y sigue una regla fija, sin decidir caso por caso. Se comparan con dejar esa cartera quieta.</p>
+                <p><strong>Tendencia:</strong> compra lo que cierra sobre su máximo de 20 días y sobre su media de 200; vende si pierde el mínimo de 10 días. <strong>Caídas:</strong> compra lo que cae fuerte dentro de una subida (RSI de 2 días bajo 10); vende al primer rebote o a los 10 días. Las dos venden si el cierre queda bajo la salida de pérdida.</p>
+                <p>Cada operación arriesga 1 % de la cuenta, hay hasta tres a la vez y, si las cerradas del mes pierden 6 %, no se compra más ese mes. Todo se decide con el cierre y se ejecuta en la apertura siguiente. Cada compra se paga vendiendo VTI, así que entra un día después. Comisión de US$ 0.15 por orden, sin dividendos.</p>
+                <p>El universo son 15 ETF grandes y las 30 mayores del S&amp;P 500 de 2019. Con estas mismas reglas, de 2019 a noviembre de 2026, ninguna de las dos le ganó a no tocar nada: esto sirve para practicar, no recomienda comprar ni vender.</p>
+                <p>Los cierres llegan solos después del cierre de Nueva York, de a pocos: el marcador se completa en unas dos horas.</p>
+              </div>
+            </details>
+          </div>
+          <div id="pr-body"><p class="muted">Cargando…</p></div>
+        </section>
       </div>
 
       <aside class="col col-right" aria-label="Cartera simulada">

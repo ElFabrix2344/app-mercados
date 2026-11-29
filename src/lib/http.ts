@@ -36,6 +36,11 @@ export function json(data: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(data), { ...init, headers });
 }
 
+/** Igual que `json`, para un cuerpo que ya es texto JSON (registros de KV pegados sin interpretarlos). */
+export function jsonText(body: string): Response {
+  return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+
 export function errorResponse(e: unknown): Response {
   if (e instanceof ApiError) {
     return json(errorBody(e), { status: e.status, headers: e.retryAfter ? { 'Retry-After': String(e.retryAfter) } : undefined });

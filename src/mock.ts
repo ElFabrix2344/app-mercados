@@ -28,6 +28,7 @@ import type { Entry, Results } from './services/forecasts';
 import { EARNINGS_AHEAD_DAYS, shapeCompanies, type CompanyCalendar } from './services/earnings';
 import type { NewsData, NewsGroup, NewsItem } from './services/news';
 import type { PriceSource } from './services/portfolio';
+import { PRACTICA_WARMUP_DAYS, practicaSymbols, readConfig, type PracticaConfig, type PracticaRow } from './services/practica';
 import type { SummaryStore } from './services/summary';
 import {
   DEFAULT_RANGE,
@@ -974,4 +975,22 @@ function fakeIntraday(symbol: string, interval: string, outputsize: number): Res
       volume: String(b.volume),
     }));
   return new Response(JSON.stringify({ meta: { symbol, interval, exchange_timezone: 'America/New_York' }, status: 'ok', values }), { headers: { 'Content-Type': 'application/json' } });
+}
+
+/**
+ * Práctica simulada de prueba: las velas salen de las mismas caminatas. Sin una cartera de base guardada usa una de
+ * ejemplo que empezó hace unas 45 ruedas, para que la vista previa tenga compras, ventas y un marcador.
+ */
+export async function mockPracticaView(kv: KVNamespace, now: Date): Promise<string> {
+  const saved = await readConfig(kv);
+  const days = walk('VTI', now).map((p) => p.date);
+  const cfg: PracticaConfig = saved ?? { start: days[days.length - 46]!, base: { VTI: 8, AAPL: 2, MSFT: 1 }, cash: 1.5 };
+  const from = addDays(cfg.start, -PRACTICA_WARMUP_DAYS);
+  const rows: Record<string, PracticaRow[]> = {};
+  for (const s of practicaSymbols(cfg)) {
+    rows[s] = walk(s, now)
+      .filter((p) => p.date >= from)
+      .map((p): PracticaRow => [p.date, p.open!, p.high!, p.low!, p.close]);
+  }
+  return JSON.stringify({ cfg, demo: !saved, target: days.at(-1), symbols: Object.keys(rows).length, pending: 0, total: 1, groups: [{ rows }] });
 }

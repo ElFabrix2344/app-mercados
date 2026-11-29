@@ -40,7 +40,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-mono);fo
   #welcome{order:1} #dia{order:2} #milista{order:3} #summary{order:4} #ask{order:5} #news{order:6} #cal{order:7} #pmk{order:8} #people{order:9}
   #keycard{order:1} #watchlist{order:2} #detail{order:3} #eod{order:4} #compare{order:5} #fin{order:8} #ps{order:9}
   #thermo{order:1} #cmd{order:2} #cot{order:3} #cg{order:4} #macro{order:5} #pm{order:6}
-  #hapi{order:1} #portfolio{order:2}
+  #hapi{order:1} #practica{order:2} #portfolio{order:3}
   .foot{order:20}
 }
 @media (min-width:900px){
@@ -711,6 +711,21 @@ a.news-title:hover{color:var(--accent);text-decoration:underline}
   border-radius:var(--r);padding:5px 8px;min-width:0}
 .pf-form input[type="number"]{width:9rem}
 .pf-form #pf-price{width:11rem}
+/* Práctica simulada: las tablas tienen muchas columnas, así que en una sección angosta se desplazan de lado. */
+.pr-wrap{overflow-x:auto}
+/* Los nombres de las cuentas son etiquetas, no símbolos: van en Sans. */
+.pr-score tbody th{font-family:var(--f-sans)}
+.pr-account{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.pr-account h3{font-family:var(--f-sans);font-size:.95rem;font-weight:600;margin:0 0 8px}
+.pr-next{font-family:var(--f-sans);font-size:.92rem;line-height:1.45;margin:10px 0 0}
+.cmp-stats .pr-says{font-family:var(--f-sans);white-space:normal;min-width:9rem}
+.pr-moves{list-style:none;margin:0;padding:0;font-family:var(--f-sans);font-size:.9rem;line-height:1.45}
+.pr-moves li{padding:5px 0;border-bottom:1px solid var(--hair)}
+.pr-moves time{font-family:var(--f-mono);color:var(--muted)}
+.pr-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.pr-form .pr-wide{flex:1 1 100%}
+.pr-form textarea{font:inherit;font-family:var(--f-mono);font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);
+  border-radius:var(--r);padding:6px 8px;width:100%;max-width:22rem;resize:vertical}
 /* Una tabla debajo de la otra: tienen muchas columnas y lado a lado no caben. */
 .pf-tables{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
 .pf-tables .hint{margin:0 0 6px}
