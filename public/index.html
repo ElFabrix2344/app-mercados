@@ -417,14 +417,50 @@
           <div class="ia-box" id="d-explain-box" hidden></div>
           <!-- Lo largo de la ficha, en pestañas (5 nov): se ve una a la vez y se recuerda la última. -->
           <div class="d-tabs" id="d-tabs" role="tablist" aria-label="Partes de la ficha">
-            <button type="button" role="tab" id="dt-resumen" aria-controls="dp-resumen" aria-selected="true">Resumen</button>
+            <button type="button" role="tab" id="dt-revision" aria-controls="dp-revision" aria-selected="true">Revisión</button>
+            <button type="button" role="tab" id="dt-resumen" aria-controls="dp-resumen" aria-selected="false" tabindex="-1">Resumen</button>
             <button type="button" role="tab" id="dt-negocio" aria-controls="dp-negocio" aria-selected="false" tabindex="-1">Negocio</button>
             <button type="button" role="tab" id="dt-valor" aria-controls="dp-valor" aria-selected="false" tabindex="-1">Valor</button>
             <button type="button" role="tab" id="dt-probar" aria-controls="dp-probar" aria-selected="false" tabindex="-1">Probar</button>
             <button type="button" role="tab" id="dt-empresa" aria-controls="dp-empresa" aria-selected="false" tabindex="-1">Empresa</button>
             <button type="button" role="tab" id="dt-noticias" aria-controls="dp-noticias" aria-selected="false" tabindex="-1">Noticias</button>
           </div>
-          <div class="d-panel" id="dp-resumen" role="tabpanel" aria-labelledby="dt-resumen">
+          <!-- Revisión (30 nov): la investigación de una acción, siempre en el mismo orden. Cinco preguntas con los
+               números clave que ya traen las otras pestañas y, para el dueño, «Tu plan»: cuánto comprar con sus reglas.
+               Describe y hace cuentas; no recomienda. -->
+          <div class="d-panel" id="dp-revision" role="tabpanel" aria-labelledby="dt-revision">
+            <ol class="rev" id="d-rev-steps"></ol>
+            <section class="rev-plan owner-only" id="d-rev-plan" aria-labelledby="rp-h">
+              <div class="rev-head">
+                <span class="rev-n" aria-hidden="true">6</span>
+                <h3 id="rp-h">Tu plan: ¿cuánto comprarías?</h3>
+                <details class="help">
+                  <summary aria-label="Cómo se hace la cuenta de tu plan">?</summary>
+                  <div class="help-body">
+                    <p>Con tu precio de entrada y tu salida de pérdida, el monto sale de dividir lo que aceptas perder (tu riesgo por operación, por defecto 1 % de tu cuenta) entre lo que perderías por acción.</p>
+                    <p>Suma la comisión de Hapi de la compra y de la venta, y lo compara con tu tope del mes (6 %). Si la salida queda muy cerca del precio, el monto topa en lo que vale tu cuenta.</p>
+                    <p>El monto de tu cuenta se guarda solo en este equipo. Son cuentas con tus reglas: no dicen si conviene comprar.</p>
+                  </div>
+                </details>
+              </div>
+              <div class="dcf-inputs">
+                <label>Tu cuenta (US$)
+                  <input type="number" id="rp-account" class="ps-target" min="1" step="any" inputmode="decimal" autocomplete="off">
+                </label>
+                <label>Riesgo por operación (%)
+                  <input type="number" id="rp-risk" class="ps-target" min="0.1" max="10" step="0.1" inputmode="decimal" autocomplete="off">
+                </label>
+                <label>Precio de entrada
+                  <input type="number" id="rp-entry" class="ps-target" min="0" step="any" inputmode="decimal" autocomplete="off">
+                </label>
+                <label>Salida de pérdida
+                  <input type="number" id="rp-stop" class="ps-target" min="0" step="any" inputmode="decimal" autocomplete="off" placeholder="precio">
+                </label>
+              </div>
+              <div id="rp-out" aria-live="polite"></div>
+            </section>
+          </div>
+          <div class="d-panel" id="dp-resumen" role="tabpanel" aria-labelledby="dt-resumen" hidden>
             <p class="d-earn" id="d-earn" hidden></p>
             <dl class="stats" id="d-stats"></dl>
             <details class="table-view">

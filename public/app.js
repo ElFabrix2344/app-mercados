@@ -67,6 +67,8 @@
   let V = null;
   // Las del banco de pruebas (public/bench-core.js, con pruebas): reglas de compra y venta y el estudio de resultados.
   let B = null;
+  /** Las comisiones de Hapi (public/hapi-core.js), para «Tu plan» de la revisión. */
+  let HC = null;
   /** Las cuentas de la práctica simulada (public/practica-core.js): llegan un instante después de cargar la página. */
   let P = null;
 
@@ -1239,6 +1241,8 @@
   }
 
   function openDetail(sym) {
+    // Toda ficha empieza por la revisión: el mismo recorrido para cada acción. Dentro de una ficha, la pestaña se queda.
+    if (state.selected !== sym) dTab = 'revision';
     state.selected = sym;
     if (isPhone() && !fichaFull()) {
       fichaBack = { sheet: currentSheet(), y: scrollY, focus: document.activeElement };
@@ -1276,11 +1280,12 @@
   // Lo largo de la ficha en pestañas (5 nov, «A · Limpio»). Desde el 11 nov son seis: Resumen, Negocio (¿es buen
   // negocio?: resultados y calidad), Valor (¿cara o barata?: múltiplos, P/S y DCF), Probar (el banco de pruebas: una
   // regla sobre 5 años y lo que pasó después de cada reporte), Empresa y Noticias. Se recuerda la última.
-  const D_TABS = ['resumen', 'negocio', 'valor', 'probar', 'empresa', 'noticias'];
+  // Desde el 30 nov la primera es «Revisión» (las cinco preguntas fijas y «Tu plan»), y cada ficha se abre en ella.
+  const D_TABS = ['revision', 'resumen', 'negocio', 'valor', 'probar', 'empresa', 'noticias'];
   /** Los bloques de cada pestaña que se piden al abrirlos: en su pestaña se abren solos. */
   const D_TAB_BLOCKS = { negocio: ['d-fin', 'd-qual'], valor: ['d-mult', 'd-ps', 'd-val'], probar: ['d-strat', 'd-events'] };
-  const D_TAB_KEY = 'mercados.ficha-pestana';
-  let dTab = prefs.get(D_TAB_KEY, 'resumen');
+  const D_TAB_KEY = 'mercados.ficha-pestana2';
+  let dTab = prefs.get(D_TAB_KEY, 'revision');
   let dTabShown = null;
 
   /** Solo las pestañas con algo: «Negocio» y «Valor», las acciones (SEC); «Empresa», si hay datos de Finnhub, reportes de la SEC o hechos de la SMV; «Noticias», si hay titulares. */
@@ -1319,6 +1324,8 @@
     if (tab !== dTabShown) {
       dTabShown = tab;
       redrawCharts();
+      // La revisión solo pide sus datos cuando se mira.
+      if (tab === 'revision') queueReview();
     }
   }
 
@@ -2103,6 +2110,7 @@
   const BENCH_WHY = { stop: 'stop', tiempo: 'tiempo' };
 
   function renderStrategy() {
+    queueReview();
     const box = $('d-strat');
     const body = $('d-strat-body');
     const sym = state.selected;
@@ -2794,6 +2802,7 @@
   }
 
   function renderSymbolNews() {
+    queueReview();
     const sym = state.selected;
     const wrap = $('d-news');
     // Una buscada sin precio no abre nada más (tampoco se pueden pedir sus titulares).
@@ -3542,6 +3551,7 @@
 
   /** Bloque plegable de la ficha (solo acciones): se pide al abrirlo. */
   function renderDetailQual() {
+    queueReview();
     const box = $('d-qual');
     const sym = state.selected;
     box.hidden = !sym || sym.includes('/');
@@ -3682,6 +3692,7 @@
    * (para no juntar pedidos a la SEC) y solo si la empresa reporta allá: los ETF y la cripto no tienen.
    */
   function renderDetailFilings() {
+    queueReview();
     const sym = state.selected;
     const box = $('d-filings');
     const fr = sym ? state.fin.get(sym) : null;
@@ -4171,6 +4182,7 @@
   }
 
   function renderQuick() {
+    queueReview();
     const sym = state.selected;
     const box = $('d-quick');
     const tiles = sym ? quickTiles(sym) : [];
@@ -4203,6 +4215,7 @@
   }
 
   function renderDetailMult() {
+    queueReview();
     const box = $('d-mult');
     const sym = state.selected;
     box.hidden = !sym || sym.includes('/');
@@ -6606,6 +6619,7 @@
 
   /** En la ficha: próximos resultados y, si hubo en el último mes, el último con la sorpresa del BPA. */
   function renderEarnings(sym) {
+    queueReview();
     const el = $('d-earn');
     const lines = [];
     const next = nextEarnings(sym);
@@ -7642,6 +7656,340 @@
       p.textContent = err.message;
       p.hidden = false;
     }
+  }
+
+  // ---------- revisión de la ficha (30 nov) ----------
+  // Pedido del usuario: «necesito que toda esa información que ya está sea más accesible […] estandarizar el proceso de
+  // investigación dentro del app». Eligió una pestaña «Revisión», la primera de toda ficha: cinco preguntas fijas, siempre
+  // en el mismo orden, cada una con sus números clave y un enlace al detalle; y al final «Tu plan», una calculadora de
+  // tamaño con sus reglas. No trae datos nuevos: junta lo que las otras pestañas ya piden. Describe, no recomienda.
+  const REV_STEPS = [
+    { q: '¿Cómo viene el precio?', to: [{ tab: 'resumen', text: 'Resumen' }] },
+    { q: '¿Es buen negocio?', to: [{ tab: 'negocio', text: 'Negocio' }] },
+    { q: '¿Está cara o barata?', to: [{ tab: 'valor', text: 'Valor' }] },
+    { q: '¿Qué viene?', to: [{ tab: 'empresa', text: 'Empresa' }, { tab: 'noticias', text: 'Noticias' }] },
+    { q: '¿Cómo le fue a tu regla aquí?', to: [{ tab: 'probar', text: 'Probar' }] },
+  ];
+  let revQueued = false;
+  /** La revisión se rehace cuando llega cualquier dato de la ficha: varias llamadas seguidas cuentan como una. */
+  function queueReview() {
+    if (revQueued) return;
+    revQueued = true;
+    queueMicrotask(() => {
+      revQueued = false;
+      renderReview();
+    });
+  }
+
+  function revPrice(sym) {
+    const hist = state.hist.get(sym);
+    if (!hist || hist === 'cargando') return { wait: 'Cargando su historial…' };
+    if (hist.error) return { na: hist.error };
+    const st = hist.stats;
+    const l = hist.latest;
+    const facts = [];
+    let read = null;
+    if (st?.totalReturn != null) facts.push({ k: 'Último año', v: pctFrac(st.totalReturn), cls: trend(st.totalReturn) });
+    if (l?.sma200) {
+      const dist = l.close / l.sma200 - 1;
+      const up = dist > 0 && l.sma50 != null && l.sma50 > l.sma200;
+      const down = dist < 0 && l.sma50 != null && l.sma50 < l.sma200;
+      read = { text: up ? '▲ Tendencia alcista' : down ? '▼ Tendencia bajista' : 'Tendencia mixta', cls: up ? 'up' : down ? 'down' : '' };
+      facts.push({ k: 'Frente a su media de 200 días', v: pctFrac(dist), cls: trend(dist), s: l.sma50 != null ? `la media de 50 días está ${l.sma50 > l.sma200 ? 'por encima' : 'por debajo'}` : null });
+    }
+    if (st?.annualVol != null) facts.push({ k: 'Volatilidad anual', v: pctFrac(st.annualVol).replace('+', ''), s: `en un día típico se mueve ±${rate((st.annualVol / Math.sqrt(252)) * 100, 1)}` });
+    if (st?.maxDrawdown) facts.push({ k: 'Mayor caída del último año', v: pctFrac(st.maxDrawdown.value) });
+    if (l?.rsi14 != null) facts.push({ k: 'RSI de 14 días', v: nf(0).format(l.rsi14), s: l.rsi14 > 70 ? 'sobre 70: sobrecompra' : l.rsi14 < 30 ? 'bajo 30: sobreventa' : 'entre 30 y 70' });
+    return facts.length ? { read, facts } : { wait: 'Cargando su historial…' };
+  }
+
+  /** Los informes de la SEC de una acción, o por qué no hay: { fin } | { wait } | { na }. */
+  function revFin(sym) {
+    if (sym.includes('/')) return { na: 'No aplica: las divisas y la cripto no presentan resultados.' };
+    const fr = financialsFor(sym);
+    if (!fr) return { wait: `Buscando los informes de ${sym} en la SEC…` };
+    if (fr.error) return { na: fr.error };
+    if (!fr.data.cik || !fr.data.years.length) return { na: 'La SEC no tiene sus informes: pasa con los ETF y los fondos.' };
+    return { fin: fr.data };
+  }
+
+  function revBusiness(sym) {
+    const base = revFin(sym);
+    if (!base.fin) return base;
+    const fin = base.fin;
+    const xr = fundamentalsFor(sym);
+    const qr = qualityFor(sym);
+    const cur = moneyPrefix(fin.currency);
+    const money = (v) => `${v < 0 ? '−' : ''}${cur}${millions(Math.abs(v) / 1e6)}`;
+    const facts = [];
+    let read = null;
+    const t = fin.ttm;
+    const tp = fin.ttmPrev;
+    const last = fin.years.at(-1);
+    const prev = fin.years.at(-2);
+    const sales = t?.revenue > 0 ? { now: t.revenue, before: tp?.revenue, when: `12 meses a ${monYear(t.end)}`, vs: 'los 12 meses anteriores' } : last?.revenue > 0 ? { now: last.revenue, before: prev?.revenue, when: `año fiscal ${last.year}`, vs: String(prev?.year ?? '') } : null;
+    if (sales) {
+      const g = sales.before > 0 ? sales.now / sales.before - 1 : null;
+      facts.push({ k: `Ventas (${sales.when})`, v: money(sales.now), s: g == null ? null : `${pctFrac(g)} frente a ${sales.vs}` });
+      if (g != null) read = { text: `${arrowOf(g)} Ventas ${pctFrac(g)}`, cls: trend(g) };
+    }
+    const profit = t?.netIncome ?? last?.netIncome;
+    if (profit != null) facts.push({ k: 'Utilidad neta', v: money(profit), cls: trend(profit), s: sales?.now > 0 ? `margen neto ${rate((profit / sales.now) * 100, 1)}` : null });
+    const fund = xr && !xr.error ? xr.data : null;
+    const k = usdRate(fin);
+    if (V && fund && k != null) {
+      const pm = V.peerMetrics(fin, fund, k, null);
+      if (pm.opMargin != null) facts.push({ k: 'Margen operativo', v: rate(pm.opMargin * 100, 1) });
+      if (pm.netDebtToEbitda != null) facts.push({ k: 'Deuda neta ÷ EBITDA', v: pm.netDebtToEbitda < 0 ? 'Más caja que deuda' : `${nf(1).format(pm.netDebtToEbitda)}×` });
+    }
+    const qual = qr && !qr.error ? qr.data : null;
+    const ly = qual?.years?.at(-1);
+    if (ly?.roic != null) facts.push({ k: `ROIC ${ly.year}`, v: rate(ly.roic * 100, 1), s: 'lo que rinde el capital invertido' });
+    if (qual?.piotroski?.score != null) facts.push({ k: 'Piotroski', v: `${qual.piotroski.score} de ${qual.piotroski.of}`, s: 'señales de salud financiera' });
+    return { read, facts, note: !xr || !qr ? 'Siguen llegando números de la SEC…' : null };
+  }
+
+  function revValue(sym) {
+    const base = revFin(sym);
+    if (!base.fin) return base;
+    const fin = base.fin;
+    const kp = knownPrice(sym);
+    if (!kp) return { na: 'Todavía no llega el precio de hoy.' };
+    const sh = fin.shares?.at(-1);
+    if (!sh) return { na: 'La SEC no tiene sus acciones en circulación, así que no hay múltiplos.' };
+    const k = usdRate(fin);
+    if (k == null) return { na: `Reporta en ${fin.currency}: por ahora Rueda solo pasa a dólares los montos en soles.` };
+    const xr = fundamentalsFor(sym);
+    if (!V || !xr) return { wait: `Buscando los informes de ${sym} en la SEC…` };
+    if (xr.error) return { na: xr.error };
+    const c = V.latestOf(fin, xr.data);
+    const now = V.multiples({ price: kp.price, shares: sh.value, adr: fin.adrRatio ?? 1, k }, c.inc, c.bal);
+    const full = fullHistory(sym);
+    const past = full?.points ? V.multiplesHistory(fin, xr.data, full.points, k) : [];
+    const facts = [];
+    let above = 0;
+    let compared = 0;
+    for (const m of MULT_ROWS) {
+      const v = now[m.key];
+      if (v == null) continue;
+      const s5 = V.standing(v, past.map((y) => y[m.key]));
+      facts.push({ k: m.label, v: m.fmt(v), s: s5 ? `mediana de ${s5.n} cierres: ${m.fmt(s5.median)}` : 'sin historia para comparar' });
+      // En el rendimiento del flujo libre, más alto es más barato: no entra en la cuenta de «sobre su mediana».
+      if (s5 && m.key !== 'fcfYield') {
+        compared++;
+        if (v > s5.median) above++;
+      }
+    }
+    const rf = state.usaData?.treasury10y?.at(-1)?.value ?? null;
+    if (now.earningsYield > 0 && rf != null) facts.push({ k: 'Utilidades ÷ precio', v: rate(now.earningsYield * 100, 1), s: `el bono del Tesoro a 10 años rinde ${rate(rf, 2)}` });
+    if (!facts.length) return { na: 'No hay datos suficientes para sus múltiplos.' };
+    const read = compared ? { text: `${above} de ${compared} ${compared === 1 ? 'múltiplo' : 'múltiplos'} sobre su mediana de 5 años`, cls: '' } : null;
+    return { read, facts, note: full === undefined ? 'Falta su historia de 5 años para comparar…' : null };
+  }
+
+  function revAhead(sym) {
+    const facts = [];
+    let read = null;
+    const next = nextEarnings(sym);
+    if (next) {
+      const days = daysUntil(next.date);
+      const moment = next.company.hour ? `, ${MOMENT[next.company.hour]}` : '';
+      facts.push({ k: 'Próximos resultados', v: calDay(next.date), s: `${untilText(next.date)}${moment}` });
+      if (days >= 0 && days <= 14) read = { text: `Presenta resultados ${untilText(next.date)}`, cls: '' };
+    }
+    const last = lastEarnings(sym);
+    if (last) {
+      const surprise = last.epsEstimate ? (last.epsActual - last.epsEstimate) / Math.abs(last.epsEstimate) : null;
+      facts.push({ k: 'Último resultado', v: `BPA ${nf(2).format(last.epsActual)}`, cls: surprise == null ? '' : trend(surprise), s: `${calDay(last.date)}${surprise != null ? ` · ${pctFrac(surprise)} frente a lo esperado` : ''}` });
+    }
+    let waiting = false;
+    // Los reportes se piden cuando ya se sabe que la SEC tiene la empresa: un ETF no gasta una consulta.
+    const fr = sym.includes('/') ? null : financialsFor(sym);
+    if (fr === undefined) waiting = true;
+    else if (fr && !fr.error && fr.data.cik) {
+      const r = filingsFor(sym);
+      if (!r) waiting = true;
+      else if (!r.error && r.data.filings?.length) {
+        const x = r.data.filings[0];
+        facts.push({ k: 'Último reporte a la SEC', v: `${x.form} · ${fDay.format(day(x.date))}`, s: filingTitle(x) });
+      }
+    }
+    const news = symbolNewsFor(sym);
+    if (news === undefined) waiting = true;
+    else if (news.items?.length) {
+      const n = news.items[0];
+      const title = n.title.length > 90 ? `${n.title.slice(0, 88)}…` : n.title;
+      facts.push({ k: 'Último titular', v: n.publishedAt ? ago(n.publishedAt) : 'Reciente', s: title });
+    }
+    if (!facts.length) return waiting ? { wait: 'Buscando fechas, reportes y titulares…' } : { na: 'Sin fechas de resultados, reportes ni titulares recientes.' };
+    return { read, facts, note: waiting ? 'Siguen llegando datos…' : null };
+  }
+
+  function revRule(sym) {
+    if (!B) return { wait: 'Cargando…' };
+    const p = benchPrefs();
+    const o = { rule: p.rule, amount: p.amount, stop: p.stop, days: p.days, plan: p.plan ?? (hp.account?.plan === 'prime' ? 'prime' : 'standard') };
+    const rule = BENCH_RULES[o.rule];
+    const stock = !sym.includes('/');
+    let events = [];
+    if (o.rule === 'resultados') {
+      const ev = earningsDates(sym);
+      if (ev.wait) return { wait: `Buscando en la SEC las fechas de los resultados de ${sym}…` };
+      if (ev.error) return { na: ev.error };
+      if (!ev.dates.length) return { na: `${ev.none} Elige otra regla en «Probar».` };
+      events = ev.dates;
+    }
+    const hist = benchDays(sym);
+    if (!hist) return { wait: 'Calculando con los 5 años guardados…' };
+    if (hist.error) return { na: hist.error };
+    const { out } = benchRun(sym, hist, o, events, stock);
+    const r = out.result;
+    if (!r) return { na: 'No hay historia suficiente para esta regla.' };
+    const s = r.stats;
+    const hold = r.holdStats;
+    const facts = [
+      { k: 'Con la regla', v: signedUsd(s.total), cls: trend(s.total), s: `${pctFrac(s.ret)} en ${s.trades} ${s.trades === 1 ? 'operación' : 'operaciones'}` },
+      { k: 'Solo mantener', v: signedUsd(hold.total), cls: trend(hold.total), s: pctFrac(hold.ret) },
+    ];
+    if (out.random && s.trades >= 5) facts.push({ k: 'Frente al azar', v: `${nf(0).format(out.random.beats * 100)} %`, s: 'de las pruebas al azar dejaron menos; cerca de 50 % es suerte' });
+    const read = s.trades ? { text: `En 5 años dejó ${s.total > hold.total ? 'más' : 'menos'} que solo mantener`, cls: '' } : { text: 'La regla no dio ninguna compra en 5 años', cls: '' };
+    return { read, facts, note: `La regla es ${rule.name}, con US$ ${nf(0).format(o.amount)} por operación${stock ? ' y las comisiones de Hapi' : ''}. Se cambia en «Probar».` };
+  }
+
+  function revCard(st) {
+    const links = st.to
+      .filter((t) => !$(`dt-${t.tab}`).hidden)
+      .map((t) => {
+        const b = h('button', { type: 'button', class: 'linkish rev-go', 'aria-label': `Ver el detalle en «${t.text}»` }, `${t.text} ›`);
+        b.addEventListener('click', () => {
+          showDetailTab(t.tab, false, true);
+          $('d-tabs').scrollIntoView({ block: 'nearest' });
+        });
+        return b;
+      });
+    const body =
+      st.wait || st.na
+        ? [h('p', { class: 'muted' }, st.wait ?? st.na)]
+        : [
+            st.read ? h('p', { class: `rev-read ${st.read.cls ?? ''}` }, st.read.text) : null,
+            h('dl', { class: 'stats rev-facts' }, ...st.facts.map((f) => h('div', {}, h('dt', {}, f.k), h('dd', { class: f.cls ?? '' }, f.v, f.s ? h('small', {}, f.s) : null)))),
+            st.note ? h('p', { class: 'hint' }, st.note) : null,
+          ];
+    return h('li', { class: 'rev-step' }, h('div', { class: 'rev-head' }, h('span', { class: 'rev-n', 'aria-hidden': 'true' }, String(st.n)), h('h3', {}, st.q), h('span', { class: 'rev-links' }, ...links)), ...body);
+  }
+
+  /** La pestaña «Revisión». Solo se arma (y solo pide sus datos) cuando está a la vista. */
+  function renderReview() {
+    const sym = state.selected;
+    if (!sym || dTabShown !== 'revision') return;
+    const build = [revPrice, revBusiness, revValue, revAhead, revRule];
+    const steps = REV_STEPS.map((step, i) => ({ n: i + 1, ...step, ...build[i](sym) }));
+    const host = $('d-rev-steps');
+    // La ficha se redibuja seguido: si nada cambió, no se toca (así no se pierde el foco de un enlace).
+    const sig = JSON.stringify([sym, steps, D_TABS.filter((t) => $(`dt-${t}`).hidden)]);
+    if (host.dataset.sig !== sig) {
+      host.dataset.sig = sig;
+      host.replaceChildren(...steps.map(revCard));
+    }
+    renderPlan(sym);
+  }
+
+  // «Tu plan»: cuánto comprar para arriesgar un porcentaje fijo de la cuenta, con la comisión de Hapi. Son cuentas con
+  // las reglas del dueño (1 % por operación y tope de 6 % al mes); no dice si conviene. El monto de la cuenta y el riesgo
+  // quedan en este navegador (`mercados.plan`), nunca en el servidor; la entrada y la salida, solo mientras dura la visita.
+  const PLAN_KEY = 'mercados.plan';
+  const PLAN_MONTH_CAP = 0.06;
+  const planTyped = new Map(); // símbolo → { entry, stop } escritos en esta visita
+  const planNum = (id) => {
+    const el = $(id);
+    const v = Number(el.value);
+    return el.value.trim() !== '' && Number.isFinite(v) && v > 0 ? v : null;
+  };
+
+  function renderPlan(sym) {
+    const box = $('d-rev-plan');
+    if (state.role !== 'owner') return;
+    if (box.dataset.sym !== sym) {
+      box.dataset.sym = sym;
+      const saved = prefs.get(PLAN_KEY, null) ?? {};
+      // Sin un monto guardado: lo que valía tu cuenta de Hapi en su última foto, si está abierta en este equipo.
+      const account = typeof saved.account === 'number' && saved.account > 0 ? saved.account : hp.account?.snapshot?.value ?? null;
+      $('rp-account').value = account ? String(Math.round(account * 100) / 100) : '';
+      $('rp-risk').value = String(typeof saved.risk === 'number' && saved.risk > 0 && saved.risk <= 10 ? saved.risk : 1);
+      const typed = planTyped.get(sym);
+      $('rp-entry').value = typed?.entry ?? '';
+      $('rp-stop').value = typed?.stop ?? '';
+    }
+    // El precio de hoy, cuando llega, es la entrada por defecto (si no escribiste otra).
+    const kp = knownPrice(sym) ?? (state.lookups.get(sym)?.quote ? { price: state.lookups.get(sym).quote.price } : null);
+    if ($('rp-entry').value === '' && !planTyped.get(sym)?.touched && kp?.price) $('rp-entry').value = String(kp.price >= 1 ? Math.round(kp.price * 100) / 100 : kp.price);
+    updatePlan();
+  }
+
+  function planInput(e) {
+    const sym = state.selected;
+    if (!sym) return;
+    if (e.target.id === 'rp-entry' || e.target.id === 'rp-stop') planTyped.set(sym, { entry: $('rp-entry').value, stop: $('rp-stop').value, touched: true });
+    else {
+      const account = planNum('rp-account');
+      const risk = planNum('rp-risk');
+      const saved = prefs.get(PLAN_KEY, null) ?? {};
+      prefs.set(PLAN_KEY, { account: account ?? saved.account ?? null, risk: risk && risk <= 10 ? risk : saved.risk ?? 1 });
+    }
+    updatePlan();
+  }
+
+  function updatePlan() {
+    const sym = state.selected;
+    const out = $('rp-out');
+    if (!sym) return;
+    const say = (text, cls = 'muted') => out.replaceChildren(h('p', { class: cls }, text));
+    const account = planNum('rp-account');
+    const risk = planNum('rp-risk');
+    const entry = planNum('rp-entry');
+    const stop = planNum('rp-stop');
+    if (!account) return say('Escribe cuánto vale tu cuenta. Queda guardado solo en este equipo.');
+    if (!risk || risk > 10) return say('El riesgo por operación va de 0.1 a 10 %.');
+    if (!entry) return say('Escribe a qué precio entrarías.');
+    if (!stop) return say('Escribe tu salida de pérdida: el precio al que venderías si sale mal.');
+    if (stop >= entry) return say('La salida de pérdida va por debajo del precio de entrada: Rueda solo hace la cuenta de una compra.', 'err');
+    const stock = !sym.includes('/');
+    const plan = benchPrefs().plan ?? (hp.account?.plan === 'prime' ? 'prime' : 'standard');
+    const fee = (side, qty, price) => (stock && HC ? HC.orderFee(side, qty, price, today(), plan).total : 0);
+    const riskUsd = (account * risk) / 100;
+    const perShare = entry - stop;
+    let qty = riskUsd / perShare;
+    // Con la salida muy cerca, el tamaño pasaría de la cuenta: se compra lo que alcanza y se arriesga menos.
+    const capped = qty * entry + fee('buy', qty, entry) > account;
+    if (capped) qty = Math.max(0, (account - fee('buy', account / entry, entry)) / entry);
+    const amount = qty * entry;
+    if (!(amount > 0)) return say('Con esa cuenta no alcanza para una compra.', 'err');
+    const buyFee = fee('buy', qty, entry);
+    const loss = qty * perShare + buyFee + fee('sell', qty, stop);
+    const roundTrip = buyFee + fee('sell', qty, entry);
+    const cap = account * PLAN_MONTH_CAP;
+    const vol = state.hist.get(sym)?.stats?.annualVol;
+    const daily = vol != null ? vol / Math.sqrt(252) : null;
+    const dist = perShare / entry;
+    const stat = (k, v, s, cls) => h('div', {}, h('dt', {}, k), h('dd', { class: cls ?? '' }, v, s ? h('small', {}, s) : null));
+    const pctOf = (v) => rate(v * 100, v < 0.1 ? 2 : 1);
+    out.replaceChildren(
+      h(
+        'dl',
+        { class: 'stats rev-facts' },
+        stat('Monto a comprar', usd(amount), `${nf(4).format(qty)} ${stock ? (qty === 1 ? 'acción' : 'acciones') : 'unidades'} · ${pctOf(amount / account)} de tu cuenta`),
+        stat('Arriesgas', usd(qty * perShare), capped ? `menos de ${rate(risk, 1)}: el monto topa en tu cuenta` : `${rate(risk, 1)} de tu cuenta`),
+        stat('Si cierra en tu salida', signedUsd(-loss), `${pctOf(loss / account)} de tu cuenta, con comisiones`, 'down'),
+        stat('Distancia a la salida', pctOf(dist), daily != null ? `en un día típico se mueve ±${rate(daily * 100, 1)}` : null),
+        stock ? stat('Comisiones de ida y vuelta', usd(roundTrip), `tiene que subir ${pctOf(roundTrip / amount)} solo para cubrirlas`) : null,
+        stat(`Tope del mes (${nf(0).format(PLAN_MONTH_CAP * 100)} %)`, usd(cap), `alcanza para ${Math.floor(cap / loss)} ${Math.floor(cap / loss) === 1 ? 'pérdida' : 'pérdidas'} como esta`),
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        `Son cuentas con tus reglas, no una recomendación. ${stock ? `Comisiones de Hapi con el plan ${plan === 'prime' ? 'Prime' : 'estándar'}. ` : 'Sin comisiones: las de Hapi que Rueda conoce son las de acciones y ETF. '}Si el precio abre por debajo de tu salida, la pérdida es mayor.`,
+      ),
+    );
   }
 
   // ---------- editar lista ----------
@@ -8738,6 +9086,12 @@
         if (state.selected) renderBench();
       })
       .catch(() => {});
+    import('/hapi-core.js')
+      .then((m) => {
+        HC = m;
+        queueReview();
+      })
+      .catch(() => {});
     import('/practica-core.js')
       .then((m) => {
         P = m;
@@ -8772,6 +9126,7 @@
     $('d-close').addEventListener('click', () => select(state.selected));
     $('d-season').addEventListener('toggle', renderSeason);
     setupBench();
+    for (const id of ['rp-account', 'rp-risk', 'rp-entry', 'rp-stop']) $(id).addEventListener('input', planInput);
     $('d-fin').addEventListener('toggle', renderDetailFin);
     $('d-qual').addEventListener('toggle', renderDetailQual);
     $('d-mult').addEventListener('toggle', renderDetailMult);

@@ -1185,6 +1185,21 @@ span.smv-co{color:var(--ink)}
 .d-tabs.more-left{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent)}
 .d-tabs.more-left.more-right{-webkit-mask-image:linear-gradient(to right,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
 .d-panel{padding-top:2px}
+/* Revisión (30 nov): la primera pestaña de la ficha. Cinco preguntas fijas, cada una en su bloque con su lectura, sus
+   números clave y el enlace al detalle; al final, «Tu plan» (solo el dueño). */
+.rev{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+.rev-step,.rev-plan{padding:12px 14px;border-radius:12px;background:var(--raise)}
+.rev-plan{margin-top:10px}
+.rev-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.rev-head h3{flex:1 1 auto;margin:0;font-family:var(--f-sans);font-size:1rem;font-weight:600}
+.rev-n{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-family:var(--f-mono);font-size:.82rem;color:var(--muted);background:var(--panel)}
+.rev-links{display:flex;gap:16px;font-family:var(--f-sans);font-size:.9rem}
+.rev-go{text-decoration:none;min-height:32px}
+.rev-read{margin:8px 0 0;font-family:var(--f-sans);font-weight:600}
+.rev-step .stats,.rev-plan .stats{grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px 16px;margin-top:8px;border-top:0;padding-top:0}
+.rev-step > .muted,.rev-step > .hint,.rev-plan .hint,.rev-plan .muted,.rev-plan .err{margin:8px 0 0;font-family:var(--f-sans)}
+.rev-plan .dcf-inputs{margin:10px 0 4px}
+.rev-plan .ps-target{background:var(--panel)}
 .d-panel > .d-earn{margin-top:12px}
 .d-panel > .d-co,.d-panel > .d-news{margin-top:12px}
 .d-panel > .d-co + .d-news{margin-top:18px}
