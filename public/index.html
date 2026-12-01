@@ -291,16 +291,20 @@
             <h2 id="wl-h">Lista de seguimiento</h2>
             <button type="button" id="edit-btn">Editar</button>
           </div>
-          <form id="wl-form" class="wl-form" hidden>
-            <label for="wl-input">Símbolos, separados por comas (máximo 8)</label>
+          <!-- Editar la lista (30 nov): «Editar» pone en cada fila flechas para ordenarla y una × para quitarla, y abre
+               este bloque para agregar con las sugerencias del buscador. Cada cambio se guarda al instante; con la lista
+               llena, se elige cuál sale. -->
+          <div id="wl-edit" class="wl-form wl-edit" hidden>
+            <label for="wl-add">Agregar: escribe el nombre o el símbolo · <span id="wl-count"></span></label>
             <div class="wl-row">
-              <input id="wl-input" name="symbols" autocomplete="off" autocapitalize="characters" spellcheck="false">
-              <button type="submit">Guardar</button>
-              <button type="button" id="wl-cancel">Cancelar</button>
+              <input id="wl-add" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="wl-sug" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Apple, NVDA, USD/PEN">
             </div>
-            <p class="hint">Plan gratis: acciones y ETF de EE. UU. (BAP, SPY), divisas (USD/PEN) y cripto (BTC/USD).</p>
-            <p class="err" id="wl-err" hidden></p>
-          </form>
+            <ul class="search-list wl-sug" id="wl-sug" role="listbox" aria-label="Sugerencias para tu lista"></ul>
+            <div class="wl-swap" id="wl-swap" hidden></div>
+            <p class="hint" id="wl-msg"></p>
+            <p class="err" id="wl-err" role="alert" hidden></p>
+            <span class="vh" id="wl-live" aria-live="polite"></span>
+          </div>
           <div class="wl-cols" aria-hidden="true">
             <span>Símbolo</span><span>Nombre</span><span>Último</span><span>Var. día</span><span>1 año</span><span>1A %</span><span>Hora</span>
           </div>
@@ -372,6 +376,8 @@
             <button type="button" id="d-add" hidden>+ Agregar a mi lista</button>
             <button type="button" id="d-retry" hidden>Reintentar</button>
           </div>
+          <!-- Con la lista llena: cuál sale para que entre la buscada. -->
+          <div class="wl-swap d-swap" id="d-swap" hidden></div>
           <!-- El precio en grande (5 nov, «A · Limpio»): el de la lista, el de la lista diaria (cierre) o el de una buscada. -->
           <div class="d-price" id="d-price" hidden>
             <span class="d-px" id="d-px"></span><span class="d-cur" id="d-cur"></span>

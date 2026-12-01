@@ -53,6 +53,7 @@
     lookups: new Map(), // símbolo → acción abierta con el buscador: respuesta de /api/lookup | { pending, name } | { error, retry, name }
     lookupStatus: null, // { used, max, today } de /api/lookup: acciones nuevas abiertas hoy (tope del día)
     lookAdded: null, // { sym, where } la buscada que se acaba de agregar a una lista (la ficha lo confirma)
+    lookSwap: null, // símbolo de la buscada para la que se está eligiendo cuál sale de la lista llena
     people: null, // respuesta de /api/people (quién puede entrar; solo el dueño)
     peopleNew: null, // correo recién agregado (se marca en la lista)
     peopleBusy: false,
@@ -789,8 +790,19 @@
   /** Una fila por símbolo: símbolo · nombre · último · variación · 1 año · 1A % · hora. */
   function renderTiles() {
     const host = $('tiles');
+    // Editando: si el foco estaba en un botón de una fila, vuelve al mismo después de redibujar (los precios y los
+    // historiales llegan después de guardar y redibujan la lista).
+    const held = wl.edit && host.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const heldAt = held?.act ? `[data-act="${held.act}"][data-sym="${held.sym}"]` : null;
     host.replaceChildren();
     for (const k of charts.keys()) if (!k.isConnected) charts.delete(k);
+    if (wl.edit) {
+      renderEditRows(host);
+      if (heldAt) host.querySelector(heldAt)?.focus();
+      renderMarket();
+      renderMiLista();
+      return;
+    }
     for (const sym of state.symbols) {
       const q = quoteFor(sym);
       const err = state.quotes?.data?.errors?.[sym];
@@ -7633,36 +7645,298 @@
   }
 
   // ---------- editar lista ----------
+  // Pedido del usuario el 30 nov («una manera fácil de cambiar la lista de seguimiento»). Antes se escribían los símbolos
+  // separados por comas. Ahora «Editar» pone en cada fila flechas para ordenarla y una × para quitarla, y abre un campo
+  // para agregar con las sugerencias del buscador. Cada cambio se guarda al instante. Con la lista llena, la nueva entra
+  // en el lugar de la que elijas («¿Cuál sale?»): nada sale sin que lo elijas.
+  const WL_HINT = 'Plan gratis: acciones y ETF de EE. UU. (BAP, SPY), divisas (USD/PEN) y cripto (BTC/USD).';
+  const wl = { edit: false, busy: false, items: [], active: -1, seq: 0, timer: 0, msg: null, swap: null };
+
   function openEditor(open) {
-    $('wl-form').hidden = !open;
+    wl.edit = open;
+    clearWlAdd();
+    clearTimeout(wl.timer);
+    wl.seq++;
+    $('wl-edit').hidden = !open;
     $('wl-err').hidden = true;
-    if (open) {
-      const input = $('wl-input');
-      input.value = state.symbols.join(', ');
-      input.focus();
-    }
+    const btn = $('edit-btn');
+    btn.textContent = open ? 'Listo' : 'Editar';
+    btn.setAttribute('aria-pressed', String(open));
+    $('watchlist').classList.toggle('editing', open);
+    renderTiles();
+    renderWlEdit();
+    // En el celular no se abre el teclado solo: muchas veces solo se quiere quitar u ordenar.
+    if (open && !isPhone()) $('wl-add').focus();
   }
 
-  async function saveList(e) {
-    e.preventDefault();
-    const symbols = $('wl-input').value.split(/[\s,;]+/).filter(Boolean);
+  function clearWlAdd() {
+    $('wl-add').value = '';
+    wl.items = [];
+    wl.active = -1;
+    wl.msg = null;
+    wl.swap = null;
+  }
+
+  /** Las filas en modo edición: el símbolo, su nombre y los botones para subirla, bajarla o quitarla. */
+  function renderEditRows(host) {
+    const n = state.symbols.length;
+    state.symbols.forEach((sym, i) => {
+      const act = (kind, label, text, off) => {
+        const b = h('button', { type: 'button', class: kind === 'quitar' ? 'wl-act wl-del' : 'wl-act', 'aria-label': label, title: label, 'data-act': kind, 'data-sym': sym }, text);
+        b.disabled = wl.busy || off;
+        b.addEventListener('click', () => editRow(kind, sym));
+        return b;
+      };
+      host.append(
+        h(
+          'div',
+          { class: 'row wl-erow' },
+          h('span', { class: 'c-sym' }, sym),
+          h('span', { class: 'c-name' }, h('span', { class: 'c-name-text' }, quoteFor(sym)?.name ?? '')),
+          h(
+            'span',
+            { class: 'wl-acts' },
+            act('subir', `Subir ${sym}`, '↑', i === 0),
+            act('bajar', `Bajar ${sym}`, '↓', i === n - 1),
+            act('quitar', n === 1 ? 'La lista no puede quedar vacía' : `Quitar ${sym} de la lista`, '×', n === 1),
+          ),
+        ),
+      );
+    });
+  }
+
+  function editRow(kind, sym) {
+    const list = [...state.symbols];
+    const i = list.indexOf(sym);
+    if (i < 0) return;
+    let said;
+    if (kind === 'quitar') {
+      list.splice(i, 1);
+      said = `Quitaste ${sym}. Quedan ${list.length} de ${state.max}.`;
+    } else {
+      const j = kind === 'subir' ? i - 1 : i + 1;
+      if (j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+      said = `${sym} pasó al puesto ${j + 1} de ${list.length}.`;
+    }
+    changeWatchlist(list, said, () => {
+      // El foco sigue en la misma fila; si esa acción ya no se puede (llegó al borde o se quitó), en lo más cercano.
+      const rows = $('tiles');
+      const pick = (k, s) => rows.querySelector(`[data-act="${k}"][data-sym="${s}"]:not([disabled])`);
+      const near = state.symbols[Math.min(i, state.symbols.length - 1)];
+      (pick(kind, sym) ?? pick(kind === 'subir' ? 'bajar' : 'subir', sym) ?? pick('quitar', near) ?? $('edit-btn')).focus();
+    });
+  }
+
+  /**
+   * Un cambio del editor: se ve al instante y se guarda. Mientras se guarda no se acepta otro (así no se cruzan dos
+   * pedidos); si el servidor lo rechaza, la lista vuelve a como estaba y se dice por qué.
+   */
+  async function changeWatchlist(next, said, after) {
+    if (wl.busy) return;
+    const before = state.symbols;
+    wl.busy = true;
+    state.symbols = next;
+    $('wl-err').hidden = true;
+    renderTiles();
+    renderWlEdit();
     try {
-      await applyWatchlist(symbols, () => openEditor(false));
+      await applyWatchlist(next, null, before);
+      $('wl-live').textContent = said;
     } catch (err) {
+      state.symbols = before;
       const p = $('wl-err');
       p.textContent = err.message;
       p.hidden = false;
+    } finally {
+      wl.busy = false;
+      renderTiles();
+      renderWlEdit();
+      after?.();
     }
   }
 
-  /** Guarda la lista de seguimiento (el editor o «Agregar a mi lista» de una buscada) y recarga lo que depende de ella. */
-  async function applyWatchlist(symbols, onSaved) {
+  /** «¿Cuál sale?»: con la lista llena, la nueva entra en el lugar de la que se elija. `extra`: botones de más al pie. */
+  function swapPicker(sym, onPick, onCancel, extra = []) {
+    const cancel = h('button', { type: 'button', class: 'linkish' }, 'Cancelar');
+    cancel.addEventListener('click', onCancel);
+    return h(
+      'div',
+      { class: 'wl-swap-box', role: 'group', 'aria-label': `Elegir cuál sale para que entre ${sym}` },
+      h('p', { class: 'wl-swap-q' }, `Tu lista está llena (${state.max} de ${state.max}). ¿Cuál sale para que entre `, h('strong', {}, sym), '?'),
+      h(
+        'div',
+        { class: 'wl-swap-opts' },
+        ...state.symbols.map((out) => {
+          const b = h('button', { type: 'button', 'aria-label': `Sacar ${out} y poner ${sym}` }, out);
+          b.disabled = wl.busy;
+          b.addEventListener('click', () => onPick(out));
+          return b;
+        }),
+      ),
+      h('div', { class: 'wl-swap-foot' }, ...extra, cancel),
+    );
+  }
+
+  function renderWlEdit() {
+    if (!wl.edit) return;
+    const n = state.symbols.length;
+    const full = n >= state.max;
+    $('wl-count').textContent = `${n} de ${state.max}${full ? ' · llena: al agregar eliges cuál sale' : ''}`;
+    const input = $('wl-add');
+    input.setAttribute('aria-expanded', String(wl.items.length > 0));
+    if (wl.active >= 0) input.setAttribute('aria-activedescendant', `wo-${wl.active}`);
+    else input.removeAttribute('aria-activedescendant');
+    $('wl-sug').replaceChildren(
+      ...wl.items.map((it, i) => {
+        const here = state.symbols.includes(it.symbol);
+        const li = h(
+          'li',
+          { role: 'option', id: `wo-${i}`, 'aria-selected': String(i === wl.active) },
+          h('span', { class: 'so-sym' }, it.symbol),
+          h('span', { class: 'so-name' }, it.name ?? (it.symbol.includes('/') ? 'Divisa o cripto' : 'Símbolo escrito')),
+          h('span', { class: here ? 'so-tag on' : 'so-tag' }, here ? 'En tu lista' : full ? 'Reemplazar…' : '+ Agregar'),
+        );
+        // Con el mouse, el foco queda en el campo.
+        li.addEventListener('mousedown', (e) => e.preventDefault());
+        li.addEventListener('click', () => pickWlAdd(it));
+        return li;
+      }),
+    );
+    const msg = $('wl-msg');
+    msg.textContent = wl.msg?.text ?? WL_HINT;
+    msg.className = wl.msg?.err ? 'err' : 'hint';
+    const swap = $('wl-swap');
+    swap.hidden = !wl.swap;
+    swap.replaceChildren();
+    if (wl.swap) {
+      const sym = wl.swap;
+      swap.append(
+        swapPicker(
+          sym,
+          (out) => {
+            const next = state.symbols.map((s) => (s === out ? sym : s));
+            clearWlAdd();
+            changeWatchlist(next, `Entró ${sym} y salió ${out}.`, () => $('wl-add').focus());
+          },
+          () => {
+            wl.swap = null;
+            renderWlEdit();
+            $('wl-add').focus();
+          },
+        ),
+      );
+    }
+  }
+
+  /** Lo que se ve al escribir en «Agregar»: las mismas sugerencias del buscador (SEC) y lo escrito como símbolo. */
+  function updateWlAdd() {
+    const text = $('wl-add').value.replace(/\s+/g, ' ').trim();
+    clearTimeout(wl.timer);
+    wl.seq++;
+    wl.swap = null;
+    wl.items = [];
+    wl.active = -1;
+    wl.msg = null;
+    if (!text) return renderWlEdit();
+    const direct = typedSymbol(text);
+    const show = (results) => {
+      const items = results.slice(0, 6).map((m) => ({ symbol: m.symbol, name: m.name }));
+      // Lo escrito tal cual: primero si es un par (USD/PEN), al final si parece un símbolo que la SEC no tiene (VOO).
+      if (direct && !items.some((it) => it.symbol === direct) && (direct.includes('/') || !items.length || text === text.toUpperCase())) {
+        if (direct.includes('/')) items.unshift({ symbol: direct, name: null });
+        else items.push({ symbol: direct, name: null });
+      }
+      wl.items = items;
+      wl.active = items.length ? 0 : -1;
+      wl.msg = items.length ? null : { text: `La SEC no tiene «${text}». Prueba con el símbolo (como VOO) o con otro nombre.` };
+      renderWlEdit();
+    };
+    const known = search.results.get(text.toLowerCase());
+    if (known) return show(known);
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} .,&'/-]{0,39}$/u.test(text)) {
+      wl.msg = { text: "Usa solo letras, números y . , & ' / -", err: true };
+      return renderWlEdit();
+    }
+    // Mientras llegan, lo escrito como símbolo ya se puede agregar con Enter.
+    if (direct) {
+      wl.items = [{ symbol: direct, name: null }];
+      wl.active = 0;
+    }
+    wl.msg = { text: 'Buscando en la SEC…' };
+    renderWlEdit();
+    const seq = wl.seq;
+    wl.timer = setTimeout(() => {
+      api(`/api/search?q=${encodeURIComponent(text)}`)
+        .then((r) => {
+          search.results.set(text.toLowerCase(), r.results);
+          if (seq === wl.seq) show(r.results);
+        })
+        .catch((e) => {
+          if (seq !== wl.seq) return;
+          wl.msg = { text: e.message, err: true };
+          renderWlEdit();
+        });
+    }, SEARCH_DELAY_MS);
+  }
+
+  function pickWlAdd(it) {
+    if (wl.busy) return;
+    const sym = it.symbol;
+    if (state.symbols.includes(sym)) {
+      wl.msg = { text: `${sym} ya está en tu lista.` };
+      return renderWlEdit();
+    }
+    if (state.symbols.length >= state.max) {
+      // Llena: se pregunta cuál sale. Lo escrito queda en el campo, por si se cancela.
+      wl.swap = sym;
+      wl.items = [];
+      wl.active = -1;
+      wl.msg = null;
+      renderWlEdit();
+      $('wl-swap').querySelector('button')?.focus();
+      return;
+    }
+    clearWlAdd();
+    changeWatchlist([...state.symbols, sym], `Agregaste ${sym}. Van ${state.symbols.length + 1} de ${state.max}.`, () => $('wl-add').focus());
+  }
+
+  function wlAddKey(e) {
+    const n = wl.items.length;
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) {
+      e.preventDefault();
+      wl.active = e.key === 'ArrowDown' ? (wl.active + 1) % n : wl.active <= 0 ? n - 1 : wl.active - 1;
+      renderWlEdit();
+      $(`wo-${wl.active}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const it = wl.items[wl.active] ?? wl.items[0];
+      if (it) pickWlAdd(it);
+    } else if (e.key === 'Escape' && $('wl-add').value) {
+      e.preventDefault();
+      $('wl-add').value = '';
+      updateWlAdd();
+    }
+  }
+
+  /**
+   * Guarda la lista de seguimiento (el editor o «Agregar a mi lista» de una buscada) y recarga lo que depende de ella.
+   * `before`: la lista anterior, si el editor ya mostró el cambio. Si solo cambió el orden, no hay nada que recargar.
+   */
+  async function applyWatchlist(symbols, onSaved, before = state.symbols) {
     const r = await api('/api/watchlist', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ symbols }),
     });
+    const sameOnes = r.symbols.length === before.length && r.symbols.every((s) => before.includes(s));
     state.symbols = r.symbols;
+    if (sameOnes) {
+      onSaved?.();
+      renderTiles();
+      renderPortfolioForm();
+      return;
+    }
     // Lo de las buscadas queda: su ficha puede seguir abierta.
     for (const k of [...state.hist.keys()]) if (!state.symbols.includes(k) && !state.lookups.has(k)) state.hist.delete(k);
     if (state.selected && !inLists(state.selected) && !state.lookups.has(state.selected)) state.selected = null;
@@ -7953,12 +8227,10 @@
       });
   }
 
-  /** Dónde se puede sumar una buscada: la lista de seguimiento o, si está llena, la diaria (solo el dueño). */
-  function addTarget() {
-    if (state.symbols.length < state.max) return 'watchlist';
-    if (state.role === 'owner' && state.eod && state.eod.symbols.length < state.eod.max) return 'eod';
-    return null;
-  }
+  /** Cómo se suma una buscada: a la lista de seguimiento o, si está llena, en el lugar de la que se elija («swap»). */
+  const addTarget = () => (state.symbols.length < state.max ? 'watchlist' : 'swap');
+  /** Con la lista llena, el dueño también puede mandarla a la diaria (un cierre al día). */
+  const eodHasRoom = () => state.role === 'owner' && !!state.eod && state.eod.symbols.length < state.eod.max;
 
   /** Fila de la ficha de una buscada: de dónde salió y cómo sumarla a tus listas. */
   function renderLook(sym) {
@@ -7967,9 +8239,12 @@
     const text = $('d-look-text');
     const add = $('d-add');
     const retry = $('d-retry');
+    const swap = $('d-swap');
     text.className = 'd-look-text';
     add.hidden = true;
     retry.hidden = true;
+    swap.hidden = true;
+    swap.replaceChildren();
     if (inLists(sym)) {
       const done = state.lookAdded?.sym === sym;
       row.hidden = !done;
@@ -7993,38 +8268,60 @@
     // El precio del dueño sale de Finnhub (sin créditos de Twelve Data): puede diferir por centavos del de la lista.
     const from = l.source === 'finnhub' ? ' · precio de Finnhub' : '';
     text.textContent = l.stale && l.note ? `No está en tus listas${from} · precio guardado (${l.note})` : `No está en tus listas${from}.`;
-    const target = addTarget();
+    const full = addTarget() === 'swap';
     add.hidden = false;
-    add.disabled = !target;
-    add.textContent = target === 'eod' ? '+ Agregar a la lista diaria' : target ? '+ Agregar a mi lista' : `Tu lista está llena (${state.max} de ${state.max})`;
-    add.title =
-      target === 'eod'
-        ? `Tu lista de seguimiento está llena (${state.max}): en la diaria se actualiza una vez al día, con el cierre.`
-        : target
-          ? 'La suma a tu lista de seguimiento, con su precio cada 10 minutos.'
-          : 'Para sumarla, quita una con «Editar» en tu lista de seguimiento.';
+    add.disabled = false;
+    add.textContent = '+ Agregar a mi lista';
+    add.title = full
+      ? `Tu lista de seguimiento está llena (${state.max} de ${state.max}): eliges cuál sale.`
+      : 'La suma a tu lista de seguimiento, con su precio cada 10 minutos.';
+    if (full && state.lookSwap === sym) {
+      add.hidden = true;
+      const daily = h('button', { type: 'button', class: 'linkish', title: 'En la lista diaria se actualiza una vez al día, con el cierre.' }, 'Mejor a la lista diaria');
+      daily.addEventListener('click', () => addSearched(sym, 'eod'));
+      swap.hidden = false;
+      swap.append(
+        swapPicker(
+          sym,
+          (out) => addSearched(sym, 'swap', out),
+          () => {
+            state.lookSwap = null;
+            renderLook(sym);
+            $('d-add').focus();
+          },
+          eodHasRoom() ? [daily] : [],
+        ),
+      );
+    }
   }
 
-  async function addSearched(sym) {
-    const where = addTarget();
-    if (!sym || !where) return;
-    const btn = $('d-add');
-    btn.disabled = true;
+  /** Suma una buscada: a la lista si hay cupo; llena, primero pregunta cuál sale (`out`) o va a la diaria. */
+  async function addSearched(sym, where = addTarget(), out = null) {
+    if (!sym) return;
+    if (where === 'swap' && !out) {
+      state.lookSwap = sym;
+      renderLook(sym);
+      $('d-swap').querySelector('button')?.focus();
+      return;
+    }
+    const buttons = [$('d-add'), ...$('d-swap').querySelectorAll('button')];
+    for (const b of buttons) b.disabled = true;
     try {
       if (where === 'watchlist') await applyWatchlist([...state.symbols, sym]);
+      else if (where === 'swap') await applyWatchlist(state.symbols.map((s) => (s === out ? sym : s)));
       else {
         state.eod = await api('/api/eod', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbols: [...state.eod.symbols, sym] }) });
         renderEod();
         loadCalendar();
       }
-      state.lookAdded = { sym, where };
+      state.lookSwap = null;
+      state.lookAdded = { sym, where: where === 'eod' ? 'eod' : 'watchlist' };
       renderDetail();
     } catch (e) {
+      for (const b of buttons) b.disabled = false;
       const t = $('d-look-text');
       t.textContent = e.message;
       t.className = 'd-look-text err';
-    } finally {
-      btn.disabled = false;
     }
   }
 
@@ -8466,9 +8763,9 @@
     });
     $('d-retry').addEventListener('click', () => state.selected && loadLookup(state.selected));
     setupSearch();
-    $('edit-btn').addEventListener('click', () => openEditor($('wl-form').hidden));
-    $('wl-cancel').addEventListener('click', () => openEditor(false));
-    $('wl-form').addEventListener('submit', saveList);
+    $('edit-btn').addEventListener('click', () => openEditor(!wl.edit));
+    $('wl-add').addEventListener('input', updateWlAdd);
+    $('wl-add').addEventListener('keydown', wlAddKey);
     $('eod-edit').addEventListener('click', () => openEodEditor($('eod-form').hidden));
     $('eod-cancel').addEventListener('click', () => openEodEditor(false));
     $('eod-form').addEventListener('submit', saveEod);
