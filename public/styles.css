@@ -713,6 +713,8 @@ a.news-title:hover{color:var(--accent);text-decoration:underline}
 .pf-form #pf-price{width:11rem}
 /* Práctica simulada: las tablas tienen muchas columnas, así que en una sección angosta se desplazan de lado. */
 .pr-wrap{overflow-x:auto}
+.pr-glance{font-family:var(--f-sans);font-size:1rem;line-height:1.45;margin:0 0 10px}
+#pr-body .chart{margin:6px 0 14px}
 /* Los nombres de las cuentas son etiquetas, no símbolos: van en Sans. */
 .pr-score tbody th{font-family:var(--f-sans)}
 .pr-account{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}

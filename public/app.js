@@ -5724,6 +5724,24 @@
       out.push(h('p', { class: 'hint' }, `Faltan los cierres del ${fDay.format(day(pr.target))}: llegan de a pocos después del cierre de Nueva York.`));
     }
 
+    // De un vistazo: cómo va cada cuenta contra dejar la cartera quieta, en una frase y en un gráfico.
+    const versus = sb.accounts.map((a) => {
+      const name = PR_NAMES[a.method];
+      if (Math.abs(a.vsQuiet) < 0.005) return `${name} va igual`;
+      return `${name} ${a.vsQuiet > 0 ? 'le gana' : 'pierde'} por ${usd(Math.abs(a.vsQuiet))}`;
+    });
+    out.push(h('p', { class: 'pr-glance' }, `Contra dejar la cartera quieta (${usd(sb.quiet.value)}): ${listJoin(versus)}.`));
+    const lines = [
+      { name: 'Cartera quieta', cls: 's4', values: sb.quiet.curve.map((q) => q.value) },
+      ...sb.accounts.map((a, k) => ({ name: PR_NAMES[a.method], cls: k ? 's2' : 's1', values: a.curve.map((q) => q.value) })),
+    ];
+    const chart = sb.days >= 2 ? h('div', { class: 'chart' }) : null;
+    if (chart) {
+      out.push(h('div', { class: 'legend' }, ...lines.map((x) => h('span', { class: `legend-item ${x.cls}` }, h('span', { class: 'key' }), x.name))), chart);
+    } else {
+      out.push(h('p', { class: 'hint' }, 'El gráfico de las tres cuentas aparece cuando haya al menos dos ruedas después del inicio.'));
+    }
+
     const head = (...cols) => h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', { scope: 'col' }, c))));
     const cell = (text, v) => h('td', v == null ? {} : { class: trend(v) }, text);
     const line = (name, r, a) =>
@@ -5812,6 +5830,26 @@
       practicaActions(),
     );
     host.replaceChildren(...out);
+    // Se dibuja ya en la página: el gráfico toma su ancho del contenedor.
+    if (chart) {
+      drawChart(chart, {
+        dates: sb.quiet.curve.map((q) => q.date),
+        series: lines,
+        refs: [sb.capital],
+        flat: true,
+        height: 220,
+        axis: true,
+        interactive: true,
+        padR: (W) => (W >= 520 ? 150 : 16),
+        endLabel: (sr, v, W) => (W >= 520 ? `${sr.name} ${nf(0).format(v)}` : null),
+        fmt: (v) => usd(v),
+        axisDateFmt: sb.days > 90 ? fAxisMonth : fDay,
+        sortTip: true,
+        measure: 'all',
+        measureRow: (sr, v0, v1) => ({ value: `${arrowOf(v1 - v0)} ${pctFrac(v1 / v0 - 1)}`, label: sr.name }),
+        aria: `Valor en dólares de la cartera quieta y de las cuentas ${listJoin(sb.accounts.map((a) => PR_NAMES[a.method]))} desde el ${fDayYear.format(day(pr.cfg.start))}`,
+      });
+    }
     practicaTick();
   }
 
