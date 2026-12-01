@@ -507,11 +507,13 @@ El usuario quiso empezar a especular con su cuenta de Hapi, que es pequeña, par
 
 | | En qué se convierten US$ 100 | Por año |
 |---|---|---|
-| Dejar todo en VTI | US$ 321 | +15.9 % |
-| Tendencia (máximo de 20 días / mínimo de 10) | US$ 264 | +13.1 % |
-| Caídas (RSI de 2 días bajo 10) | US$ 131 | +3.5 % |
+| Dejar todo en VTI | US$ 322 | +16.0 % |
+| Tendencia (máximo de 20 días / mínimo de 10) | US$ 217 | +10.3 % |
+| Caídas (RSI de 2 días bajo 10) | US$ 172 | +7.1 % |
 
-Ninguno le ganó a no tocar nada, y en «Caídas» las comisiones sumaron 82 % del capital inicial en 969 operaciones: con una cuenta pequeña, el cargo fijo por orden pesa mucho. Eligió practicar en simulado y que quedara estandarizado dentro de Rueda.
+Ninguno le ganó a no tocar nada, y en «Caídas» las comisiones sumaron 70 % del capital inicial en 970 operaciones: con una cuenta pequeña, el cargo fijo por orden pesa mucho.
+
+**Corrección del 30 de noviembre.** Al decidir la segunda compra de un mismo día, la cuenta no contaba lo vendido para la primera (aún sin liquidar) y vendía VTI otra vez por ese monto; tampoco usaba lo que salía de una venta del día. Corregido en el motor y en la implementación de referencia, con una prueba propia. La tabla de arriba ya es la corregida (antes: Tendencia US$ 264, Caídas US$ 131). Que un detalle de caja mueva tanto el resultado dice lo mismo que la prueba: ninguna de las dos reglas tiene una ventaja firme. Eligió practicar en simulado y que quedara estandarizado dentro de Rueda.
 
 - [x] **Dos cuentas de papel con regla fija** («Tendencia» y «Caídas»), contra dejar la cartera quieta, en la hoja «Cartera» (solo el dueño). Marcador, posiciones, lo que la regla hará en la próxima apertura y los últimos movimientos, siempre con el mismo formato.
 - [x] **Cierres automáticos:** la tarea programada los trae después del cierre de Nueva York (unos 50 créditos al día).

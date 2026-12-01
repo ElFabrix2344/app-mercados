@@ -47,7 +47,7 @@ export const RULES = {
 /**
  * Un movimiento de una cuenta: compra, venta, venta del fondo de referencia para pagar una compra ('fund'), devolución
  * del efectivo al fondo ('return'), tope del mes alcanzado ('cap') o compra que no se pudo hacer ('skip').
- * @typedef {{date:string, type:'buy'|'sell'|'fund'|'return'|'cap'|'skip', symbol?:string, price?:number, amount?:number, stop?:number, reason?:string, pnl?:number}} PracticaEvent
+ * @typedef {{date:string, type:'buy'|'sell'|'fund'|'hold'|'return'|'cap'|'skip', symbol?:string, price?:number, amount?:number, stop?:number, reason?:string, pnl?:number}} PracticaEvent
  */
 
 /** Comisión de Hapi por orden en fracciones (oct. 2026) más la tasa de la SEC en las ventas. */
@@ -348,9 +348,16 @@ export function simulate(prep, method, cfg, fee = flatFee) {
         const risk = RULES.risk * equityPrev;
         const plan = Math.min((risk / (k * sig.atr)) * sig.close, RULES.maxShare * equityPrev);
         const e = { symbol: sig.symbol, atr: sig.atr, risk, plan, i: i + 1, need: plan + fee('buy', plan) };
-        const free = cash - pending.reduce((a, x) => a + x.need, 0);
-        if (free >= e.need) {
+        // Lo que quedará libre mañana: el efectivo más lo vendido hoy (se liquida mañana), menos lo ya apartado para
+        // las compras pendientes. Sin contar lo vendido hoy, la segunda compra del día vendía el fondo dos veces.
+        const free = cash + unsettled - pending.reduce((a, x) => a + x.need, 0);
+        if (Math.min(cash, free) >= e.need) {
           buy(e, d, i);
+          continue;
+        }
+        if (free >= e.need) {
+          pending.push(e);
+          events.push({ date: d, type: 'hold', symbol: sig.symbol });
           continue;
         }
         const ri = ref.idx.get(d);
@@ -402,9 +409,20 @@ export function simulate(prep, method, cfg, fee = flatFee) {
   if (!blocked) {
     const room = RULES.maxPositions - (positions.length - leaving.size) - pending.length;
     const taken = new Set([...Object.keys(pos).filter((s) => !leaving.has(s)), ...pending.map((e) => e.symbol)]);
+    // Estimado con el cierre: lo que salga mañana también paga compras, así que no siempre hay que vender el fondo.
+    let free = cash + unsettled - pending.reduce((a, x) => a + x.need, 0);
+    for (const q of Object.values(pos)) {
+      if (!leaving.has(q.symbol)) continue;
+      const gross = q.n * closeAt(prep, q.symbol, u);
+      free += gross - fee('sell', gross);
+    }
     for (const sig of candidates(prep, method, u, taken).slice(0, Math.max(room, 0))) {
       const amount = Math.min(((RULES.risk * equityPrev) / (k * sig.atr)) * sig.close, RULES.maxShare * equityPrev);
-      next.push({ type: 'fund', symbol: sig.symbol, amount, close: sig.close, stop: sig.close - k * sig.atr });
+      const need = amount + fee('buy', amount);
+      const short = Math.max(need - free, 0);
+      free = Math.max(free - need, 0);
+      const sell = short >= RULES.minFund ? short * 1.02 : 0;
+      next.push({ type: 'fund', symbol: sig.symbol, amount, sell, close: sig.close, stop: sig.close - k * sig.atr });
     }
   }
   return { method, curve, positions, ops, events, next, fees, monthPnl, monthStart, blocked };

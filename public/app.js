@@ -5603,8 +5603,9 @@
   /** Lo que la regla hará en la próxima apertura: es lo que hace la simulación, no una recomendación. */
   function practicaNext(n) {
     if (n.type === 'sell') return `vender ${n.symbol} porque ${PR_REASONS[n.reason]}`;
-    if (n.type === 'buy') return `comprar ${n.symbol} (el VTI para pagarla ya se vendió)`;
-    return `vender ${usd(n.amount)} de VTI para comprar ${n.symbol} un día después (salida de pérdida cerca de ${fmtPrice(n.stop)})`;
+    if (n.type === 'buy') return `comprar ${n.symbol} (el dinero ya está apartado)`;
+    const pay = n.sell > 0 ? `vender ${usd(n.sell)} de VTI para comprar ${n.symbol}` : `comprar ${n.symbol} con el dinero de las ventas`;
+    return `${pay} un día después (salida de pérdida cerca de ${fmtPrice(n.stop)})`;
   }
 
   function practicaMove(e) {
@@ -5615,6 +5616,8 @@
         return `vendió ${e.symbol} a ${fmtPrice(e.price)} porque ${PR_REASONS[e.reason]}; resultado ${signedUsd(e.pnl)}`;
       case 'fund':
         return `vendió ${usd(e.amount)} de VTI para pagar ${e.symbol}`;
+      case 'hold':
+        return `apartó dinero de las ventas del día para comprar ${e.symbol}`;
       case 'return':
         return `devolvió ${usd(e.amount)} a VTI`;
       case 'cap':

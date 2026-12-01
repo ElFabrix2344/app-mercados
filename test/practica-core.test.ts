@@ -128,6 +128,28 @@ describe('práctica simulada: las reglas', () => {
     expect(cal.indexOf(buy.date)).toBe(cal.indexOf(fund.date) + 1);
   });
 
+  it('dos compras decididas el mismo día venden del fondo solo lo que cuestan las dos', () => {
+    // Dos símbolos rompen su máximo el mismo día. Antes, la segunda compra no contaba lo vendido para la primera
+    // (aún sin liquidar) y vendía el fondo otra vez por ese monto.
+    const closes = [...new Array(215).fill(100), 105, 105, 105, 105];
+    const bars = { AAA: flat('2025-01-06', closes), BBB: flat('2025-01-06', closes), VTI: flat('2025-01-06', closes.map(() => 50)) };
+    const p = prepare(bars, ['AAA', 'BBB', 'VTI'], ['AAA', 'BBB']);
+    const sim = simulate(p, 'tendencia', { start: bars.VTI[210]!.date, base: { VTI: 20 }, cash: 0 })!;
+    const funds = sim.events.filter((e) => e.type === 'fund');
+    const buys = sim.events.filter((e) => e.type === 'buy');
+    expect(funds.map((e) => e.symbol)).toEqual(['AAA', 'BBB']);
+    expect(funds[0]!.date).toBe(bars.VTI[216]!.date);
+    expect(funds[1]!.date).toBe(funds[0]!.date);
+    expect(buys.map((e) => e.date)).toEqual([bars.VTI[217]!.date, bars.VTI[217]!.date]);
+    const sold = funds[0]!.amount! + funds[1]!.amount!;
+    const bought = buys[0]!.amount! + buys[1]!.amount!;
+    expect(sold).toBeGreaterThan(bought);
+    expect(sold).toBeLessThan(bought * 1.03);
+    expect(funds[1]!.amount!).toBeLessThan(funds[0]!.amount! * 1.01);
+    // Lo que sobra es el margen de 2 %: no alcanza para devolverlo al fondo.
+    expect(sim.events.some((e) => e.type === 'return')).toBe(false);
+  });
+
   it('las señales salen en un orden fijo', () => {
     const cal = calendarOf(prep, fixture.cfg.start);
     for (const method of METHODS) {
